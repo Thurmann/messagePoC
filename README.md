@@ -3,7 +3,8 @@
 Kotlin/Spring Boot PoC for Kafka application development. The project contains
 four services, shared event contracts, Kafka, PostgreSQL-backed message
 results, a Google sign-in live chat with moderation, Kafbat UI, and centralized
-local logging with Grafana Alloy, Loki, and Grafana.
+local logging with Grafana Alloy, Loki, and Grafana. See the [technical specification](Tech_Spec.md) for how it
+works.
 
 ## Prerequisites
 
@@ -130,48 +131,9 @@ score, strike state, and the current ban state. The log is also streamed live.
 The client ID is public, so it is safe to commit in deployment config. Only the
 Compose `.env` file is local.
 
-### Configuration
-
-Set these variables in `.env` (Compose) or in `configmap.yaml` (Kubernetes).
-Defaults apply when a variable is unset.
-
-| Variable | Used by | Default | Purpose |
-| --- | --- | --- | --- |
-| `GOOGLE_CLIENT_ID` | message-api, message-persistence | empty (all tokens rejected) | OAuth Web client ID; ID token audience |
-| `CORS_ALLOWED_ORIGINS` | message-api | `http://localhost:8083` (Compose); empty (Kubernetes) | Browser origins allowed to call `POST /api/messages` |
-| `ADMIN_EMAILS` | message-persistence | `christian.thurmann@gmail.com` | Comma-separated admin emails; inserted into `admin_user` at startup |
-| `MESSAGE_API_BASE_URL` | message-persistence | empty (same origin); `http://localhost:8080` (Compose) | Message API base URL sent to the frontend by `/api/config` |
-| `MODERATION_WARNING_THRESHOLD` | message-persistence | `3` | Strikes that trigger a warning |
-| `MODERATION_BAN_THRESHOLD` | message-persistence | `6` | Strikes that trigger a ban |
-| `MODERATION_BAN_LADDER` | message-persistence | `1m,5m,30m,2h,12h,24h` | Ban durations by step; the last step repeats |
-| `MODERATION_ESCALATION_WINDOW` | message-persistence | `1d` | Window after a ban in which the next ban escalates |
-| `PRESENCE_ONLINE_WINDOW` | message-persistence | `90s` | How recently a heartbeat must have arrived for a user to count as online |
-| `MODERATION_TECHNICAL_DLT_COUNTS_AS_STRIKE` | message-persistence | `false` | Whether technical DLT failures count as strikes. **Warning:** if set to `true`, a missing `TYPESAFE_API_KEY` or a Jev outage sends every message to the DLT and bans users after 6 messages |
-| `KAFKA_HEALTH_ENABLED` | message-persistence | `true` | Runs the Kafka write probe that drives the chat's connection status. Set to `false` to turn it off |
-
-`message-api` also uses the database variables `DB_HOST`, `DB_PORT`, `DB_NAME`,
-`DB_USER`, `DB_PASSWORD`, and `JDBC_URL`, the same as `message-persistence`. It
-reads the handle and ban state from that database.
-
-### Endpoints
-
-| Service | Endpoint | Auth | Purpose |
-| --- | --- | --- | --- |
-| message-api | `POST /api/messages` | Bearer ID token | Submit a message; optional `messageId` (UUID) in the body, generated if absent; returns `202` with `messageId`. Errors: `400` (`INVALID_MESSAGE_ID`), `401`, `403` (`BANNED`, with `bannedUntil`), `409` (handle required), `503` (`UNCONFIRMED`: outcome unknown, resend with the same `messageId`; `UNAVAILABLE`: database unreachable) |
-| message-persistence | `GET /api/config` | public | Client ID and message API base URL for the frontend |
-| message-persistence | `GET /api/chat/history?limit=100` | public | Recent public messages and removed placeholders (never rejected text) |
-| message-persistence | `GET /api/chat/stream` | public | Live `message`, `removed` and `kafka` events (SSE) |
-| message-persistence | `GET /api/chat/kafka-status` | public | Kafka write probe state: `{status, since, checkedAt}` (`UNKNOWN`, `UP` or `DOWN`) |
-| message-persistence | `GET /api/me` | Bearer ID token | Your handle, strikes, warning and ban state; creates your user record |
-| message-persistence | `PUT /api/me/handle` | Bearer ID token | Choose your handle once (`^[A-Za-z0-9_]{3,20}$`) |
-| message-persistence | `POST /api/me/presence` | Bearer ID token | Presence heartbeat; returns `{ban}` (`null` if not banned) |
-| message-persistence | `DELETE /api/me/presence` | Bearer ID token | Mark yourself offline (`204`) |
-| message-persistence | `GET /api/users/online` | Bearer ID token | Online users `[{handle}]`; admins also get `isAdmin` and `bannedUntil` |
-| message-persistence | `POST /api/admin/users/ban` | admin | Ban a user by `{handle}` along the ladder. Errors: `404` (`UNKNOWN_HANDLE`), `409` (`CANNOT_BAN_ADMIN`, `ALREADY_BANNED`), `400` (`INVALID_HANDLE`) |
-| message-persistence | `GET /api/admin/moderation-log?limit=200` | admin | Moderation log |
-| message-persistence | `GET /api/admin/stream` | admin | Live moderation rows (SSE) |
-| message-persistence | `GET /api/audit-logs` | admin | Recent `message-audit` entries from Loki |
-| all services | `GET /actuator/health` | public | Health probes |
+Settings go in `.env` (Compose) or `deploy/kubernetes/configmap.yaml` (Kubernetes). See
+[Configuration](Tech_Spec.md#configuration) for every variable and its default, and the
+[endpoint summary](Tech_Spec.md#endpoints-summary) for the HTTP API.
 
 ## Send messages from the command line
 
@@ -203,18 +165,10 @@ The database-backed history is available at
 The adjacent audit panel reads the 50 newest result entries from `message-audit`
 through Loki at `http://localhost:8083/api/audit-logs`.
 
-The validation service sends each submitted text to Jev and asks:
-“Is this chat message offensive?” Jev is told to judge the meaning and intent of
-the whole message rather than individual swear words: insults, harassment,
-threats, hate speech and very vulgar descriptions count as offensive, while
-swear words used as intensifiers or exclamations (“jævla bra dag”, “helvete”)
-do not. Jev answers this as a yes/no (`noul`) question and returns the probability of
-“yes” from 0 to 1. Probabilities at or below `0.65` are accepted;
-probabilities above `0.65` through `0.95` are rejected; probabilities above
-`0.95` are sent to the DLT. The thresholds can be changed with
-`MODERATION_REJECT_THRESHOLD` and `MODERATION_DLT_THRESHOLD`.
-Submitted text is sent to the TypeSafe API for scoring; avoid sending sensitive
-content unless that processing is appropriate for your data.
+The validation service scores each message with Jev through the TypeSafe API. Offensive messages are
+rejected or sent to the dead-letter topic, and the thresholds are configurable. Submitted text is sent to the
+TypeSafe API for scoring; avoid sending sensitive content unless that processing is appropriate for your data.
+See [validation-service](Tech_Spec.md#validation-service) for the scoring rules.
 
 Accepted example:
 
@@ -239,18 +193,9 @@ shown in the chat and is visible in the application logs in Grafana and as an ev
 validation service needs `TYPESAFE_API_KEY`; if Jev is unavailable, Kafka's
 listener retry handler sends the failed record to the DLT after its retries.
 
-If Kafka does not confirm the send within 5 seconds (`message-api.kafka-send-timeout`),
-the API returns `503` with `Retry-After: 5` and `"status":"UNCONFIRMED"`. The
-message may still be delivered (the producer retries for up to `delivery.timeout.ms`,
-default 120 s), so resend with the same `messageId`; only the first result for a
-`messageId` is stored. The browser retries for about a minute (6 attempts), then shows
-"not confirmed – it may still appear"; after a longer outage the message may be lost and
-must be sent again. Known limit: the first result per `messageId` wins, so if one copy
-of a resent message ends in the technical DLT before a later copy is validated, the
-message shows as removed. The chat shows "live · Kafka unavailable, messages delayed"
-while the write probe reports `DOWN`; with several message-persistence replicas each
-runs its own probe, so the indicator may briefly disagree between replicas. `sendmessage.sh` does not send a
-`messageId`, so the server generates one and a script retry creates a new message.
+The API may answer `503` with `"status":"UNCONFIRMED"` when Kafka does not confirm the send in time. The message
+may still be delivered, so the browser resends it with the same `messageId`. `sendmessage.sh` does not send a
+`messageId`, so a retry from the script creates a new message. See [message-api](Tech_Spec.md#message-api).
 
 ## Force a dead-letter event
 
@@ -270,10 +215,8 @@ is sent through the API successfully, but it is not shown in the public chat.
 it in the admin moderation log. It does not count as a strike unless
 `MODERATION_TECHNICAL_DLT_COUNTS_AS_STRIKE=true`.
 
-If `message-persistence` or `message-audit` fail to process a record from
-`poc.messages.results.v1` (after two retries), the record is published to
-`poc.messages.results.v1-dlt`; inspect it in Kafbat UI. Failures on the submitted
-DLT itself are logged and skipped, not republished.
+Records that the result consumers cannot process end in a second dead-letter topic; see
+[Dead-letter handling](Tech_Spec.md#dead-letter-handling).
 
 ## Deployment
 
@@ -332,7 +275,7 @@ high-cardinality labels.
 All application containers can also be followed without Grafana:
 
 ```bash
-docker compose logs -f message-api validation-service message-persistence
+docker compose logs -f message-api validation-service message-persistence message-audit
 ```
 
 Alloy collects application containers started by Compose. Services started
@@ -359,7 +302,7 @@ docker compose up --build -d message-persistence
 ## Reset local test data
 
 Reset Kafka topics (recreated with replication factor 3 and `min.insync.replicas=2`), records, and application consumer-group offsets, then
-restart the three Compose services:
+restart the four Compose services:
 
 ```bash
 ./scripts/reset-local.sh
@@ -394,14 +337,9 @@ not part of the test.
 ./gradlew build
 ```
 
-The integration tests (`*IT` classes in `message-persistence` and `message-api`)
-start a throwaway PostgreSQL 17 container with Testcontainers, so Docker must be
-running for them to execute. Without Docker they are skipped, and only the unit
-tests run. They cover the Flyway migrations, strikes, warnings and escalating
-bans (including concurrent and redelivered events), LISTEN/NOTIFY fan-out, the
-security rules for public, signed-in and admin endpoints, and `message-api`'s
-posting checks and CORS. They never connect to the Compose Kafka or PostgreSQL,
-so they can run while the local stack is up.
+The integration tests (`*IT` classes) start a throwaway PostgreSQL 17 container with Testcontainers, so Docker
+must be running for them to execute. Without Docker they are skipped, and only the unit tests run. See
+[Build and test](Tech_Spec.md#build-and-test) for what the tests cover.
 
 `./gradlew build` also builds the frontend (`vite build`), typechecks it with `tsc`,
 and runs its Vitest unit and component tests.
@@ -464,4 +402,4 @@ docker compose down --volumes
 This also deletes locally retained Loki logs and Grafana state. Loki is
 configured with seven-day retention while its volume exists.
 
-See [the architecture description](docs/architecture.md) for the event flow.
+See the [technical specification](Tech_Spec.md) for the architecture, data flow, interfaces and configuration.
