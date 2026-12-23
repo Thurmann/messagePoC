@@ -3,7 +3,7 @@
 Message PoC is a Kotlin/Spring Boot proof of concept for Kafka application development: a Google sign-in live chat
 whose messages are moderated by an external scoring service before they are shown. This document describes how the
 system works: its features, components, data flow, interfaces, configuration, persistence, security, build and
-deployment. Everything here is written from the code on the `main` branch. For setup and day-to-day commands, see the
+deployment. Everything here is written from the code in this repository. For setup and day-to-day commands, see the
 [README](README.md).
 
 ## Table of contents
@@ -233,9 +233,10 @@ Topic provisioning:
 - The four topics above have 3 partitions, replication factor 3 and `min.insync.replicas=2`,
   created by the `kafka-init` service in `compose.yaml` and by the Strimzi `KafkaTopic`
   resources in `deploy/kubernetes/kafka/topics.yaml`.
-- `poc.health.v1` is not in those files. `message-persistence` creates it at startup (1
-  partition, replication factor from `kafka-health.replication-factor`, `min.insync.replicas`
-  from `kafka-health.min-insync-replicas`, 1 hour retention); see
+- `poc.health.v1` is not in those files. `message-persistence` creates it on the first probe
+  (about 5 s after start, `kafka-health.initial-delay`) and retries creation on every probe
+  until it succeeds (1 partition, replication factor from `kafka-health.replication-factor`,
+  `min.insync.replicas` from `kafka-health.min-insync-replicas`, 1 hour retention); see
   `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/kafka/KafkaWriteProbe.kt`
   and the `message-persistence` chapter.
 
@@ -251,10 +252,10 @@ service, not by this module.
 
 ### Relevant files
 
-- `contracts/src/main/kotlin/no/thurmann/messagepoc/contracts/MessageEvents.kt` - event types
-- `contracts/src/main/kotlin/no/thurmann/messagepoc/contracts/KafkaTopics.kt` - topic names
-- `compose.yaml` - local topic creation (`kafka-init`)
-- `deploy/kubernetes/kafka/topics.yaml` - Kubernetes topic resources
+- `contracts/src/main/kotlin/no/thurmann/messagepoc/contracts/MessageEvents.kt`: event types
+- `contracts/src/main/kotlin/no/thurmann/messagepoc/contracts/KafkaTopics.kt`: topic names
+- `compose.yaml`: local topic creation (`kafka-init`)
+- `deploy/kubernetes/kafka/topics.yaml`: Kubernetes topic resources
 
 ## message-api
 
@@ -366,14 +367,14 @@ cached by Nimbus), the `contracts` module.
 
 ### Relevant files
 
-- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/MessageController.kt` - endpoint, errors, Kafka send
-- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/PostingGuard.kt` - handle, ban and admin decision
-- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/UserStatusLookup.kt` - read-only JDBC lookup
-- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/SecurityConfig.kt` - security chain and CORS
-- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/GoogleJwtConfig.kt` - JWT decoder
-- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/GoogleJwtValidator.kt` - issuer/audience/timestamp checks
-- `services/message-api/src/main/resources/application.yml` - settings and producer config
-- `services/message-api/src/test/kotlin/no/thurmann/messagepoc/api/it/MessageControllerIT.kt` - end-to-end API tests
+- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/MessageController.kt`: endpoint, errors, Kafka send
+- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/PostingGuard.kt`: handle, ban and admin decision
+- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/UserStatusLookup.kt`: read-only JDBC lookup
+- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/SecurityConfig.kt`: security chain and CORS
+- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/GoogleJwtConfig.kt`: JWT decoder
+- `services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/GoogleJwtValidator.kt`: issuer/audience/timestamp checks
+- `services/message-api/src/main/resources/application.yml`: settings and producer config
+- `services/message-api/src/test/kotlin/no/thurmann/messagepoc/api/it/MessageControllerIT.kt`: end-to-end API tests
 
 ## validation-service
 
@@ -427,8 +428,8 @@ Jev call (`JevProfanityScorer`):
 - The score is `answers.offensive.noul` in the response: the probability of "yes", required to be
   a finite number in 0..1.
 - Timeouts: 5 s connect, 10 s per request. A blank `TYPESAFE_API_KEY`, I/O error, interruption,
-  non-2xx status, or a missing/non-numeric/out-of-range probability throws
-  `IllegalStateException`. These are technical failures: the record is retried and then
+  non-2xx status, or a missing/non-numeric/out-of-range probability throws (for example
+  `IllegalStateException`; a non-JSON body throws Jackson's exception from `readTree`). These are technical failures: the record is retried and then
   dead-lettered without a score.
 - Privacy: the full message text (not the author or email) is sent to the external TypeSafe API.
   Avoid sensitive content unless that processing is acceptable for your data.
@@ -459,12 +460,12 @@ Kafka, the external TypeSafe API (HTTPS, JSON) and its API key, the `contracts` 
 
 ### Relevant files
 
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/MessageValidationListener.kt` - listener, routing, `__FORCE_DLT__`
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/ValidationRule.kt` - thresholds and decision
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/JevProfanityScorer.kt` - TypeSafe/Jev client
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/MessageResultBuilder.kt` - result events
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/KafkaErrorHandlingConfiguration.kt` - retry and DLT
-- `services/validation-service/src/main/resources/application.yml` - settings
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/MessageValidationListener.kt`: listener, routing, `__FORCE_DLT__`
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/ValidationRule.kt`: thresholds and decision
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/JevProfanityScorer.kt`: TypeSafe/Jev client
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/MessageResultBuilder.kt`: result events
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/KafkaErrorHandlingConfiguration.kt`: retry and DLT
+- `services/validation-service/src/main/resources/application.yml`: settings
 
 ## message-persistence
 
@@ -551,7 +552,9 @@ A ban therefore resets the counter when it ends.
   rung repeats.
 - Row: `step`, `starts_at`, `ends_at`, `strikes_at_ban`, `trigger_message_id`.
 
-**Admins** (a user whose email is in `admin_user`, case-insensitive) are never banned,
+**Admins** (a user whose stored `app_user.email` matches `admin_user`, case-insensitive;
+there is no `email_verified` check here, and `app_user.email` is upserted from the token's
+`email` claim regardless of verification: `auth/MeController.kt`) are never banned,
 but strikes are still logged on their rows and they still get warnings
 (`strikes >= warning threshold`, with no upper limit).
 
@@ -571,13 +574,10 @@ truncated to microseconds to equal the stored value.
 **`ModerationProperties`** validate at startup: the ladder must not be empty and the
 warning threshold must be below the ban threshold.
 
-| Env var | Default | Meaning |
-| --- | --- | --- |
-| `MODERATION_WARNING_THRESHOLD` | `3` | Strikes at which a warning starts |
-| `MODERATION_BAN_THRESHOLD` | `6` | Strikes at which a ban starts |
-| `MODERATION_BAN_LADDER` | `1m,5m,30m,2h,12h,24h` | Ban durations by step; last repeats |
-| `MODERATION_ESCALATION_WINDOW` | `1d` | Time after a ban ends in which the next ban escalates |
-| `MODERATION_TECHNICAL_DLT_COUNTS_AS_STRIKE` | `false` | Count DLT results without a score as strikes |
+The thresholds, ladder, escalation window and the DLT-strike switch
+(`MODERATION_WARNING_THRESHOLD`, `MODERATION_BAN_THRESHOLD`, `MODERATION_BAN_LADDER`,
+`MODERATION_ESCALATION_WINDOW`, `MODERATION_TECHNICAL_DLT_COUNTS_AS_STRIKE`) are listed in
+[Configuration](#configuration).
 
 #### Interfaces
 
@@ -611,7 +611,7 @@ Writes `message_result` and `user_ban`; reads `app_user` (lock), `admin_user`,
 **Token verification.** Every protected endpoint is an OAuth2 resource server. Bearer
 tokens are Google ID tokens. `GoogleJwtConfig` builds a `NimbusJwtDecoder` on Google's JWK
 set. `GoogleClaimsValidator` plus the timestamp check require issuer
-`https://accounts.google.com` or `accounts.google.com` and the audience equal to
+`https://accounts.google.com` or `accounts.google.com` and an audience list that contains
 `GOOGLE_CLIENT_ID`. With an empty client ID every token is rejected (a warning is logged
 at startup). The validator and config are a copy of the ones in `message-api`; both must be
 kept in sync because the services deploy independently.
@@ -633,13 +633,10 @@ variable does not revoke admin rights. The default value is in `application.yml`
 | Admin (`ROLE_ADMIN`) | `/api/admin/**`, `/api/audit-logs` |
 | Everything else | denied |
 
-**Content-Security-Policy.** The real header is built at runtime by
+**Content-Security-Policy.** The header is built at runtime by
 `contentSecurityPolicy(messageApiBaseUrl)` in `auth/SecurityConfig.kt` and added to every
-response. It allows scripts, frames and styles from the app itself plus Google Identity
-Services, and `connect-src` is `'self'`, `https://accounts.google.com/gsi/` and, when set,
-`MESSAGE_API_BASE_URL` (so the browser may call `message-api` on another origin). The same
-policy is duplicated in `frontend/build-tools/csp.ts` for `vite preview` in the Playwright
-suite; keep both in sync.
+response; the directives are listed in
+[Theme and Content-Security-Policy](#theme-and-content-security-policy).
 
 **`GET /api/me`** upserts the `app_user` row (`INSERT ... ON CONFLICT (google_sub)`
 updating `email` and `last_login_at`), so the first call creates the user. It returns
@@ -881,12 +878,8 @@ briefly disagree. The scheduler pool has 2 threads so a probe blocked on Kafka t
 does not delay the SSE heartbeat. If the probe is disabled, `/api/chat/kafka-status`
 reports `UNKNOWN`.
 
-| Env var | Default | Meaning |
-| --- | --- | --- |
-| `KAFKA_HEALTH_ENABLED` | `true` | Enables the probe (Spring relaxed binding of `kafka-health.enabled`; not a placeholder in `application.yml`) |
-
-Other `kafka-health.*` properties (`interval`, `timeout`, `topic`, `replication-factor`,
-`min-insync-replicas`, `failures-before-down`) are set in `application.yml`.
+`KAFKA_HEALTH_ENABLED` turns the probe off; the `kafka-health.*` properties are listed in
+[Configuration](#configuration).
 
 #### Interfaces
 
@@ -912,7 +905,7 @@ The `frontend` Gradle project builds the React app with Vite (`viteBuild`, outpu
 under `static/` (`processResources`). Because the `message-persistence` jar contains the
 frontend module's jar, Spring Boot serves the UI from `classpath:/static` at `/`, and the
 UI, REST APIs and SSE streams share one origin (no CORS needed for them). The static paths
-are public in `SecurityConfig`, and the CSP header (above) is added at runtime by the
+are public in `SecurityConfig`, and the CSP header is added at runtime by the
 service, not baked into the HTML. Posting messages goes to `message-api`, whose base URL
 comes from `/api/config` (`MESSAGE_API_BASE_URL`; empty means same origin). The
 `springBoot.buildInfo` setting in the service build writes the version shown by
@@ -968,9 +961,9 @@ Kafka, the `contracts` module, the log pipeline (Alloy, Loki) for downstream use
 
 ### Relevant files
 
-- `services/message-audit/src/main/kotlin/no/thurmann/messagepoc/audit/MessageAuditResultListener.kt` - listener and log fields
-- `services/message-audit/src/main/kotlin/no/thurmann/messagepoc/audit/KafkaErrorHandlingConfiguration.kt` - retry and results DLT
-- `services/message-audit/src/main/resources/application.yml` - settings
+- `services/message-audit/src/main/kotlin/no/thurmann/messagepoc/audit/MessageAuditResultListener.kt`: listener and log fields
+- `services/message-audit/src/main/kotlin/no/thurmann/messagepoc/audit/KafkaErrorHandlingConfiguration.kt`: retry and results DLT
+- `services/message-audit/src/main/resources/application.yml`: settings
 
 ## Dead-letter handling
 
@@ -1055,13 +1048,13 @@ names, `message-persistence` moderation.
 
 ### Relevant files
 
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/KafkaErrorHandlingConfiguration.kt` - submitted DLT recovery
-- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/MessageValidationListener.kt` - score-based DLT publish
-- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/persistence/KafkaErrorHandlingConfiguration.kt` - results DLT, skip rule
-- `services/message-audit/src/main/kotlin/no/thurmann/messagepoc/audit/KafkaErrorHandlingConfiguration.kt` - results DLT, skip rule
-- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/moderation/DltListener.kt` - consumes the submitted DLT
-- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/persistence/MessageResult.kt` - `fromDlt`, reasons
-- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/moderation/ModerationPolicy.kt` - `countsAsStrike`
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/KafkaErrorHandlingConfiguration.kt`: submitted DLT recovery
+- `services/validation-service/src/main/kotlin/no/thurmann/messagepoc/validation/MessageValidationListener.kt`: score-based DLT publish
+- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/persistence/KafkaErrorHandlingConfiguration.kt`: results DLT, skip rule
+- `services/message-audit/src/main/kotlin/no/thurmann/messagepoc/audit/KafkaErrorHandlingConfiguration.kt`: results DLT, skip rule
+- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/moderation/DltListener.kt`: consumes the submitted DLT
+- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/persistence/MessageResult.kt`: `fromDlt`, reasons
+- `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/moderation/ModerationPolicy.kt`: `countsAsStrike`
 
 ## Frontend: live chat and Google sign-in
 
@@ -1077,14 +1070,14 @@ packaged into the `message-persistence` jar, which serves it on the same origin 
 
 #### Architecture
 
-- **Headless core** (`frontend/src/core`): `store.ts` is a minimal immutable store
+- **Headless core** (`frontend/src/core`): `frontend/src/core/store.ts` is a minimal immutable store
   (`get`, `set(updater)`, `subscribe`; an updater that returns the same reference is a
-  no-op). `state.ts` defines `AppState` (config, `conn`, `auth`, `lines`, `draft`,
-  `ban`, `presence`, `admin`, `dialog`). `deps.ts` is the seam to the outside world
+  no-op). `frontend/src/core/state.ts` defines `AppState` (config, `conn`, `auth`, `lines`, `draft`,
+  `ban`, `presence`, `admin`, `dialog`). `frontend/src/core/deps.ts` is the seam to the outside world
   (fetch, clock, timers, `sessionStorage`, `confirm`, Google object, script loader,
   UUID); tests inject fakes, `browserDeps` reads the globals at call time.
-  `app.ts` `createApp(deps)` wires the services and returns `{store, actions, start}`.
-  `ctx.ts` is the context object shared by all services; services reach each other
+  `frontend/src/core/app.ts` `createApp(deps)` wires the services and returns `{store, actions, start}`.
+  `frontend/src/core/ctx.ts` is the context object shared by all services; services reach each other
   lazily through it.
 - **Feature services** (`frontend/src/features`): `session`, `gis`, `sender`,
   `chatFeed`, `connection`, `presence`, `ban`, `admin`, `handleDialog`. They hold all
@@ -1092,7 +1085,7 @@ packaged into the `message-persistence` jar, which serves it on the same origin 
 - **Selectors** (`frontend/src/core/selectors.ts`): pure functions that derive what the
   DOM shows (connection text, composer state, user rows, moderation cards, log rows).
 - **UI** (`frontend/src/ui`): React components read the store through selectors
-  (`AppContext.tsx` provides `useAppState` and `useActions`) and call `actions`; they
+  (`frontend/src/ui/AppContext.tsx` provides `useAppState` and `useActions`) and call `actions`; they
   hold no business logic.
 - **Bootstrap** (`frontend/src/main.tsx`): creates the app, renders synchronously with
   `flushSync` (so `#gsi-button` exists before Google renders into it), registers
@@ -1109,19 +1102,19 @@ packaged into the `message-persistence` jar, which serves it on the same origin 
 - `/api/config` returns `googleClientId`, `messageApiBaseUrl` and `version`. Without a
   client ID the UI shows the notice "Set GOOGLE_CLIENT_ID to enable sign-in". A script
   load failure shows "Could not load Google sign-in.".
-- `features/gis.ts` loads `https://accounts.google.com/gsi/client` and calls
+- `frontend/src/features/gis.ts` loads `https://accounts.google.com/gsi/client` and calls
   `initialize({client_id, callback, auto_select: true})` and `renderButton`. The login
   button is shown only when GIS is ready and the user is not signed in.
 - The Google ID token (a JWT) is the credential: it is sent as `Authorization: Bearer`
-  and kept in `sessionStorage` under key `idToken` (`lib/storage.ts`, `TOKEN_KEY`). It
+  and kept in `sessionStorage` under key `idToken` (`frontend/src/lib/storage.ts`, `TOKEN_KEY`). It
   is per tab and survives a reload. Storage failures are swallowed (the app works
   without storage).
-- Expiry: `lib/jwt.ts` reads `exp` from the unverified payload only to time a silent
+- Expiry: `frontend/src/lib/jwt.ts` reads `exp` from the unverified payload only to time a silent
   renewal; the server alone decides validity. Renewal starts 5 minutes before expiry
   (capped to the `setTimeout` maximum) by calling `google.accounts.id.prompt()`. A
   renewal times out after 8 s, and a "not displayed" or "skipped" moment counts as
   failure. Concurrent renewals share one promise.
-- `api/client.ts` `authedFetch`: on a 401 with a token present it tries one silent
+- `frontend/src/api/client.ts` `authedFetch`: on a 401 with a token present it tries one silent
   renewal and repeats the request once. A request that still gets 401, or whose renewal
   failed, ends in sign-out (`/api/me`, presence poll and heartbeat, admin log, sender,
   handle dialog, SSE).
@@ -1138,18 +1131,17 @@ packaged into the `message-persistence` jar, which serves it on the same origin 
 
 #### Handle dialog
 
-`features/handleDialog.ts` and `ui/HandleDialog.tsx` (native `<dialog>`). The handle
-must match `^[A-Za-z0-9_]{3,20}$` (`lib/handle.ts`); the check runs on the trimmed input
-before `PUT /api/me/handle` and on failure shows "Use 3-20 letters, digits or
-underscores.". Server answers: 200 closes the dialog and reloads the profile; 401 signs
-out; 400 "Invalid handle."; 409 "That handle is taken (or you already have one)."; other
-statuses show the HTTP status; a network error shows "Network error. Try again.". The
-dialog can be cancelled; the composer stays disabled with the placeholder "Choose a
-handle to chat" until a handle exists. The handle cannot be changed later.
+`frontend/src/features/handleDialog.ts` and `frontend/src/ui/HandleDialog.tsx` (native
+`<dialog>`). The handle must match `^[A-Za-z0-9_]{3,20}$` (`frontend/src/lib/handle.ts`);
+the check runs on the trimmed input before `PUT /api/me/handle`. Server answers: 200
+closes the dialog and reloads the profile; 401 signs out; 400 and 409 (invalid or taken
+handle) show an error in the dialog; other statuses and network errors show a generic
+error. The dialog can be cancelled; the composer stays disabled until a handle exists.
+The handle cannot be changed later.
 
 #### Sending messages
 
-`features/sender.ts` (with `lib/uuid.ts`, `lib/retry.ts`, `api/client.ts`).
+`frontend/src/features/sender.ts` (with `frontend/src/lib/uuid.ts`, `frontend/src/lib/retry.ts`, `frontend/src/api/client.ts`).
 
 - The composer is enabled only with a token, a profile, a handle and no active ban. It
   is not disabled while Kafka is `DOWN`; only the placeholder changes. Input is limited
@@ -1172,23 +1164,22 @@ handle to chat" until a handle exists. The handle cannot be changed later.
   only the first result per `messageId`, a resend never creates a second message.
 - Definite failure removes the line and restores the text to the draft (when the draft
   is empty or this was the first attempt):
-  - `401`: sign out and show "Your session expired. Please sign in again.".
+  - `401`: sign out.
   - `403` with `error: "BANNED"`: start the ban countdown from `bannedUntil` /
     `remainingSeconds`.
   - `409` with `error: "HANDLE_REQUIRED"`: open the handle dialog.
-  - `503` with `error: "UNAVAILABLE"`: "Service temporarily unavailable. Please try
-    again.".
-  - Any other 4xx: "Could not send message (HTTP n).".
+  - `503` with `error: "UNAVAILABLE"`: show a "service temporarily unavailable" error.
+  - Any other 4xx: show a generic error with the HTTP status.
 - If the user resubmits the same text after a definite failure, the earlier `messageId`
   is reused (unless it is already pending or known).
-- Ban display (`features/ban.ts`): a 1 s countdown to the ban end ("You are temporarily
+- Ban display (`frontend/src/features/ban.ts`): a 1 s countdown to the ban end ("You are temporarily
   banned from posting. Time remaining: …"), cleared when it elapses.
 
 #### Live streams and chat feed
 
-- `sse/stream.ts` is a fetch-based SSE client (`startSse`). `EventSource` is not used
+- `frontend/src/sse/stream.ts` is a fetch-based SSE client (`startSse`). `EventSource` is not used
   because it cannot send an `Authorization` header (the admin stream needs it) and cannot
-  tell 401 from 403. `sse/parser.ts` is an incremental `text/event-stream` parser (CR,
+  tell 401 from 403. `frontend/src/sse/parser.ts` is an incremental `text/event-stream` parser (CR,
   LF, CRLF; comments ignored; multi-line `data:`; events whose data is not valid JSON
   are dropped).
 - Reconnect: after the stream ends or fails, wait and retry. The delay starts at 1 s,
@@ -1206,7 +1197,7 @@ handle to chat" until a handle exists. The handle cannot be changed later.
   `chatFeed`, `kafka` updates the Kafka status, `resync` reloads history. The admin
   stream `/api/admin/stream` (bearer) delivers `moderation` (new card and log row) and
   `resync`.
-- `features/chatFeed.ts` de-duplicates by `messageId` (a `seen` set), so history, stream
+- `frontend/src/features/chatFeed.ts` de-duplicates by `messageId` (a `seen` set), so history, stream
   and own sends never produce two lines. A `removed` event for an unseen id becomes a
   system line "A message from <handle> was removed by moderation.". Admin rows are
   de-duplicated by `messageId:status`, newest first.
@@ -1217,7 +1208,7 @@ handle to chat" until a handle exists. The handle cannot be changed later.
 
 #### Presence and users pane
 
-`features/presence.ts`, `ui/UsersPanel.tsx`. Presence starts once the user has a handle.
+`frontend/src/features/presence.ts`, `frontend/src/ui/UsersPanel.tsx`. Presence starts once the user has a handle.
 
 - `POST /api/me/presence` immediately and then every 30 s (`HEARTBEAT_MS`); the response
   may carry an active ban, which starts the countdown. A `pageshow` event with
@@ -1225,12 +1216,11 @@ handle to chat" until a handle exists. The handle cannot be changed later.
 - `GET /api/users/online` after the first heartbeat and then every 15 s. A 1 s tick
   runs only while some listed user is banned, to refresh "banned · 1m 5s" labels.
 - Admins see a Ban button on every non-admin, non-self, non-banned user. After a
-  `confirm()` (which names the ladder "1 min, 5 min, 30 min, …"), the UI posts
-  `POST /api/admin/users/ban` with `{handle}`. Errors: 403 "You are not allowed to ban
-  users.", 404 "@handle no longer exists.", 409 `CANNOT_BAN_ADMIN` "Admins cannot be
-  banned.", 409 `ALREADY_BANNED` "@handle is already banned.". A generation counter
+  `confirm()` (whose text hardcodes the default ladder), the UI posts
+  `POST /api/admin/users/ban` with `{handle}`. Errors 403, 404, 409 `CANNOT_BAN_ADMIN`
+  and 409 `ALREADY_BANNED` each show a message. A generation counter
   discards responses that arrive after presence was stopped.
-- Admin view (`ModerationRail.tsx`, `LogView.tsx`): a Chat / Admin log tab switch, a
+- Admin view (`frontend/src/ui/ModerationRail.tsx`, `frontend/src/ui/LogView.tsx`): a Chat / Admin log tab switch, a
   moderation rail of cards (handle, status pill, text truncated to 120 characters,
   "score 0.12 · strike n / threshold", ban end), a full moderation table (time, user,
   handle, status, score, text, reason, strikes, ban), and a "Load audit logs" button that
@@ -1238,14 +1228,14 @@ handle to chat" until a handle exists. The handle cannot be changed later.
 
 #### Theme and Content-Security-Policy
 
-- Pre-paint theme: `src/theme/prepaint.ts` is a classic script (an IIFE, excluded from
-  the app tsconfig and checked by `tsconfig.theme.json`). The Vite plugin
-  `build-tools/themeScript.ts` transpiles it with TypeScript to ES2017 and emits it as
-  `/theme.js` in the build (served from memory by the dev server). `index.html` loads it
+- Pre-paint theme: `frontend/src/theme/prepaint.ts` is a classic script (an IIFE, excluded from
+  the app tsconfig and checked by `frontend/tsconfig.theme.json`). The Vite plugin
+  `frontend/build-tools/themeScript.ts` transpiles it with TypeScript to ES2017 and emits it as
+  `/theme.js` in the build (served from memory by the dev server). `frontend/index.html` loads it
   first in `<head>`, so `data-theme` on `<html>` is set before first paint: saved
   `localStorage["theme"]` (`light` or `dark`), else the OS `prefers-color-scheme`.
-  `ThemeToggle.tsx` flips the attribute and saves the choice (`theme/theme.ts`).
-- CSP: `build-tools/csp.ts` exports a static policy used only by `vite preview` (header
+  `frontend/src/ui/ThemeToggle.tsx` flips the attribute and saves the choice (`frontend/src/theme/theme.ts`).
+- CSP: `frontend/build-tools/csp.ts` exports a static policy used only by `vite preview` (header
   `Content-Security-Policy`), so the Playwright suite runs under the same policy the
   server sends. The real policy is produced at runtime by `contentSecurityPolicy()` in
   `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/auth/SecurityConfig.kt`,
@@ -1272,7 +1262,7 @@ owning services):
 | message-persistence | `GET /api/admin/stream`, `GET /api/admin/moderation-log`, `POST /api/admin/users/ban`, `GET /api/audit-logs` | admin features |
 
 `messageApiBaseUrl` may be empty; the base is then the page's own origin, and the
-trailing slash is trimmed. Types in `src/api/types.ts` mirror the Kotlin DTOs of
+trailing slash is trimmed. Types in `frontend/src/api/types.ts` mirror the Kotlin DTOs of
 `message-persistence`; instants are ISO-8601 strings.
 
 NPM scripts (`frontend/package.json`, Node 24 or newer): `dev`, `build`, `preview`,
@@ -1300,42 +1290,39 @@ NPM scripts (`frontend/package.json`, Node 24 or newer): `dev`, `build`, `previe
 
 ### Build, dev server and tests
 
-- **Build output.** `vite build` writes to `build/vite` (inside `frontend/`) (`base: '/'`, assets
-  in `assets/`, no source maps, no module-preload polyfill). The Gradle task
-  `:frontend:viteBuild` runs it (cached). `frontend/build.gradle.kts` is a `java`
-  module whose `processResources` copies the output into `static/`; the
-  `message-persistence` module has `runtimeOnly(project(":frontend"))`
-  (`services/message-persistence/build.gradle.kts`), so the UI is served from
-  `classpath:/static`. `SecurityConfig.kt` permits `/`, `/index.html`, `/theme.js` and
-  `/assets/**` without authentication.
+- **Build output.** `vite build` writes to the `build/vite` directory of `frontend/`
+  (`base: '/'`, assets in `assets/`, no source maps, no module-preload polyfill); the
+  Gradle task `:frontend:viteBuild` runs it (cached). How the output reaches the
+  `message-persistence` jar is described in
+  [Serving the frontend](#serving-the-frontend).
 - **Dev server.** `npm run dev` in `frontend/` serves <http://localhost:5173> (the Vite
-  default) and proxies `/api` to `http://localhost:8083` (`vite.config.ts`). Google
+  default) and proxies `/api` to `http://localhost:8083` (`frontend/vite.config.ts`). Google
   sign-in needs that origin in the OAuth client's authorized JavaScript origins.
   `/api/config` returns the configured `messageApiBaseUrl`, so sending from the dev
   server needs the dev origin in message-api's `CORS_ALLOWED_ORIGINS`.
-- **Type checking.** `npm run typecheck` runs four `tsc` projects: `tsconfig.json` (app,
-  JSX, excludes `src/theme/prepaint.ts`), `tsconfig.node.json` (`vite.config.ts` and
-  `build-tools`), `tsconfig.theme.json` (the classic pre-paint script, ES2017, no
-  module) and `tsconfig.e2e.json` (`e2e` and the Playwright configs). All are `strict`
+- **Type checking.** `npm run typecheck` runs four `tsc` projects: `frontend/tsconfig.json` (app,
+  JSX, excludes `frontend/src/theme/prepaint.ts`), `frontend/tsconfig.node.json` (`frontend/vite.config.ts` and
+  `build-tools`), `frontend/tsconfig.theme.json` (the classic pre-paint script, ES2017, no
+  module) and `frontend/tsconfig.e2e.json` (`e2e` and the Playwright configs). All are `strict`
   with `noUncheckedIndexedAccess`. Gradle `check` depends on `typecheck` and `unitTest`.
 - **Unit and component tests** (Vitest, jsdom): `src/**/*.test.{ts,tsx}` and
   `build-tools/**/*.test.ts`, with JUnit output in `build/test-results/vitest`. Services
-  are tested headless through `createApp(fakeDeps)`: `src/test/fakes.ts` (fake fetch,
+  are tested headless through `createApp(fakeDeps)`: `frontend/src/test/fakes.ts` (fake fetch,
   SSE stream, Google, memory storage, controllable clock and timers),
-  `src/test/harness.ts` (boot helpers, fake JWT) and `src/test/setup.ts` (jsdom
+  `frontend/src/test/harness.ts` (boot helpers, fake JWT) and `frontend/src/test/setup.ts` (jsdom
   `<dialog>` and storage polyfills). Components are tested with Testing Library.
 - **Playwright e2e** (`frontend/e2e/*.spec.ts`, `npm run e2e`, Gradle
   `:frontend:e2eTest`): runs against `vite preview` of the production build on
   `127.0.0.1:4173` with the real CSP header, so a CSP violation fails a test. The
-  backend is mocked: `e2e/support/mockApi.ts` answers every `/api/**` request through
-  `page.route` and fails the test on unhandled requests; `fakeStreams.ts` replaces
-  `fetch` for the two SSE endpoints with controllable streams; `fakeGoogle.ts` serves a
-  fake GIS script; `fixtures.ts` and `token.ts` wire them together. Specs cover
+  backend is mocked: `frontend/e2e/support/mockApi.ts` answers every `/api/**` request through
+  `page.route` and fails the test on unhandled requests; `frontend/e2e/support/fakeStreams.ts` replaces
+  `fetch` for the two SSE endpoints with controllable streams; `frontend/e2e/support/fakeGoogle.ts` serves a
+  fake GIS script; `frontend/e2e/support/fixtures.ts` and `frontend/e2e/support/token.ts` wire them together. Specs cover
   sign-in and handle, sending and retry, rejection, ban, admin, connection states,
   anonymous view, SSE network behaviour and theme. Chromium is installed by the Gradle
   task `installPlaywrightBrowsers`. The e2e task is not part of `./gradlew build`; CI
   runs it as a separate job.
-- **Smoke test** (`playwright.smoke.config.ts`, `e2e/smoke/stack.spec.ts`,
+- **Smoke test** (`frontend/playwright.smoke.config.ts`, `frontend/e2e/smoke/stack.spec.ts`,
   `npm run e2e:smoke`): runs against a real running stack at `SMOKE_BASE_URL` (default
   `http://localhost:8083`). It checks that the packaged page boots under the real CSP
   without console errors (apart from Google's), that history lines render, that the
@@ -1348,16 +1335,16 @@ NPM scripts (`frontend/package.json`, Node 24 or newer): `dev`, `build`, `previe
 | --- | --- |
 | `frontend/src/main.tsx` | bootstrap, synchronous render, `pageshow` |
 | `frontend/src/core/` | store, state, ctx, deps, selectors, `createApp` |
-| `frontend/src/features/session.ts`, `gis.ts` | token, renewal, sign-out, Google sign-in |
+| `frontend/src/features/session.ts`, `frontend/src/features/gis.ts` | token, renewal, sign-out, Google sign-in |
 | `frontend/src/features/sender.ts` | send, retry, pending lines |
-| `frontend/src/features/connection.ts`, `chatFeed.ts`, `admin.ts` | streams, history, feed, admin log |
-| `frontend/src/features/presence.ts`, `ban.ts`, `handleDialog.ts` | presence, ban countdown, handle |
-| `frontend/src/sse/parser.ts`, `stream.ts` | SSE parser and fetch-based client |
-| `frontend/src/api/client.ts`, `types.ts` | authed fetch, DTO types |
+| `frontend/src/features/connection.ts`, `frontend/src/features/chatFeed.ts`, `frontend/src/features/admin.ts` | streams, history, feed, admin log |
+| `frontend/src/features/presence.ts`, `frontend/src/features/ban.ts`, `frontend/src/features/handleDialog.ts` | presence, ban countdown, handle |
+| `frontend/src/sse/parser.ts`, `frontend/src/sse/stream.ts` | SSE parser and fetch-based client |
+| `frontend/src/api/client.ts`, `frontend/src/api/types.ts` | authed fetch, DTO types |
 | `frontend/src/lib/` | `jwt`, `storage`, `retry`, `uuid`, `handle`, `format` helpers |
 | `frontend/src/ui/` | React components |
-| `frontend/src/theme/prepaint.ts`, `theme.ts` | pre-paint script and theme helpers |
-| `frontend/build-tools/themeScript.ts`, `csp.ts` | Vite plugin for `theme.js`, preview CSP |
+| `frontend/src/theme/prepaint.ts`, `frontend/src/theme/theme.ts` | pre-paint script and theme helpers |
+| `frontend/build-tools/themeScript.ts`, `frontend/build-tools/csp.ts` | Vite plugin for `theme.js`, preview CSP |
 | `frontend/vite.config.ts`, `frontend/index.html` | build, dev proxy, preview, Vitest config |
 | `frontend/build.gradle.kts` | Gradle tasks, packaging into the jar |
 | `frontend/playwright.config.ts`, `frontend/playwright.smoke.config.ts` | e2e and smoke config |
@@ -1403,10 +1390,8 @@ flowchart LR
   `sourceOffset` and `targetTopic`/`targetPartition`/`targetOffset`.
   `message-persistence` and `message-audit` also log the message `text`;
   `message-audit` additionally logs `authorHandle`.
-- **What message-audit logs.** `message-audit` consumes both `poc.messages.results.v1` and
-  `poc.messages.submitted.v1-dlt`; DLT records are logged with `result=DLT`
-  (`MessageAuditResultListener.kt`).
-- **Log lines used as data.** `message-audit` writes the line "Message result
+- **Log lines used as data.** `message-audit` consumes both `poc.messages.results.v1` and
+  `poc.messages.submitted.v1-dlt` and writes the line "Message result
   received" for `VALIDATED` and `REJECTED` and "Received DLT event on type=..."
   for the submitted DLT (`result=DLT`). `message-persistence` queries Loki for
   exactly these messages; changing either side breaks `/api/audit-logs`
@@ -1416,7 +1401,7 @@ flowchart LR
   (`observability/alloy/config.alloy`) discovers containers through the Docker
   socket (refresh 5 s) and keeps only those in the Compose project `message-poc`
   whose service is `message-api`, `validation-service`, `message-persistence` or
-  `message-audit` (message-audit is included). It sets labels `service`
+  `message-audit`. It sets labels `service`
   (Compose service), `container` and `environment=local`, and pushes to
   `http://loki:3100/loki/api/v1/push`. Alloy runs with `--storage.path=/var/lib/alloy/data`
   on the `alloy-data` volume, so read positions survive restarts. Applications
@@ -1474,8 +1459,9 @@ Docker socket (read-only mount into Alloy), Loki 3.7.0, Alloy 1.18.0, Grafana
 
 ## Configuration
 
-Spring Boot reads each setting from `application.yml` with the default shown;
-an environment variable of the same name overrides it. Set variables in `.env`
+Spring Boot reads each setting from `application.yml` or from an `@Value` placeholder
+with the default shown (`TYPESAFE_API_KEY`, `TYPESAFE_API_URL` and `LOKI_URL` are
+`@Value` placeholders); an environment variable of the same name overrides it. Set variables in `.env`
 (Compose reads it; see `.env.example`) or, for Kubernetes, in
 `deploy/kubernetes/configmap.yaml` (patched per overlay, for example
 `deploy/azure/kustomization.yaml`). `TYPESAFE_API_KEY`, `DB_PASSWORD` and
@@ -1514,7 +1500,7 @@ Ingress.
 | `SERVER_PORT` | all four services | `8080` message-api, `8081` validation-service, `8082` message-audit, `8083` message-persistence | HTTP port |
 | `DEPLOYMENT_ENVIRONMENT` | all four services | `local` (ConfigMap: `poc`) | Value of the JSON log field `environment` |
 | `INSTANCE_ID` | all four services | the value of `HOSTNAME`, else `local` | Value of the JSON log field `instanceId` |
-| `HOSTNAME` | all four services | `local` if unset (the container sets it to the container or pod name) | Fallback for `INSTANCE_ID`; distinguishes replicas in logs |
+| `HOSTNAME` | all four services | `local` if unset (under Compose the short container ID, since no `hostname:` is set; the pod name on Kubernetes) | Fallback for `INSTANCE_ID`; distinguishes replicas in logs |
 | `LOGGING_STRUCTURED_FORMAT_CONSOLE` | all four services | unset (plain text); `logstash` in Compose and ConfigMap | Switches console logging to JSON |
 
 Spring's relaxed binding also accepts overrides that the repository sets
@@ -1532,6 +1518,7 @@ use relaxed binding):
 | `message-api.kafka-send-timeout` | message-api | `5s` | How long `POST /api/messages` waits for the Kafka ack before answering `503 UNCONFIRMED` |
 | `spring.kafka.producer.properties.max.block.ms` | message-api | `5000` | Bounds how long `send()` blocks on metadata |
 | `kafka-health.interval` / `timeout` | message-persistence | `10s` / `5s` | Write probe period and timeout |
+| `kafka-health.initial-delay` | message-persistence | `5s` | Delay before the first probe |
 | `kafka-health.topic` | message-persistence | `poc.health.v1` | Health topic written by the probe |
 | `kafka-health.replication-factor` / `min-insync-replicas` | message-persistence | `3` / `2` | Settings for the health topic |
 | `kafka-health.failures-before-down` | message-persistence | `2` | Consecutive probe failures before status `DOWN` |
@@ -1601,11 +1588,8 @@ lookups.
   queries for the moderation log, lookup by `messageId`, and strike counts per author
   (all time, or since an instant). Locks, `pg_notify`, presence and the user upsert use
   `JdbcTemplate` SQL.
-- Writers: only `message-persistence`. `message-api` runs no migrations and reads
-  `app_user` (handle), `user_ban` (active ban) and `admin_user` (admin flag) read-only
-  through JDBC (`services/message-api/src/main/kotlin/no/thurmann/messagepoc/api/UserStatusLookup.kt`).
-  This is a PoC shortcut; a service API or read model is the production alternative. If
-  the database is unreachable, `message-api` answers `503` on posts.
+- Writers: only `message-persistence`. `message-api` runs no migrations and only reads
+  the user, ban and admin tables (PoC shortcut, see [message-api](#message-api)).
 - Connection settings (the full table is in the [configuration chapter](#configuration)):
   `JDBC_URL`, or `DB_HOST` (`localhost`), `DB_PORT` (`5432`), `DB_NAME` (`message_poc`),
   with `DB_USER` and `DB_PASSWORD` (both default `message_poc`). Both services use the same
@@ -1619,8 +1603,8 @@ lookups.
   `Authorization: Bearer`. `message-api` and `message-persistence` each verify it
   as an OAuth2 resource server against Google's JWKS
   (`https://www.googleapis.com/oauth2/v3/certs`): signature, expiry, issuer
-  (`https://accounts.google.com` or `accounts.google.com`) and audience equal to
-  `GOOGLE_CLIENT_ID`. If the client ID is empty, every token is rejected
+  (`https://accounts.google.com` or `accounts.google.com`) and an audience list that
+  contains `GOOGLE_CLIENT_ID`. If the client ID is empty, every token is rejected
   (`GoogleJwtValidator.kt`). The two `GoogleJwtConfig`/`GoogleJwtValidator`
   copies are intentionally identical so the services deploy independently.
   Sessions are stateless and CSRF is disabled (no cookies).
@@ -1632,19 +1616,21 @@ lookups.
     `/api/users/**` (message-persistence);
   - admin: `/api/admin/**` and `/api/audit-logs`.
   Everything else is denied.
-- **Admins.** A token is admin only if `email_verified` is true and its email is
-  in the `admin_user` table (looked up case-insensitively, cached 30 s).
-  `ADMIN_EMAILS` is inserted into `admin_user` at startup; rows can also be added
-  in the database. Admins cannot be banned, and `message-api` lets an admin post
-  while a ban row exists.
+- **Admins.** Admin endpoints (`ROLE_ADMIN`) require a token with `email_verified`
+  true and an email in the `admin_user` table (looked up case-insensitively,
+  cached 30 s; `AdminDirectory.kt`). `ADMIN_EMAILS` is inserted into `admin_user`
+  at startup; rows can also be added in the database. The ban exemption in
+  `message-persistence` (`ModerationService.kt`) and the post-while-banned bypass
+  in `message-api` (`UserStatusLookup.kt`) are different: they match the stored
+  `app_user.email` against `admin_user` with no `email_verified` check, and
+  `app_user.email` is upserted from the token's `email` claim whether or not it is
+  verified (`MeController.kt`).
 - **CORS.** Only `message-api` has CORS: origins from `CORS_ALLOWED_ORIGINS`,
   methods `POST` and `OPTIONS`, headers `Authorization`, `Content-Type`,
   `X-Correlation-Id`, no credentials. `message-persistence` serves the frontend
   on its own origin and needs none.
-- **Content Security Policy.** `message-persistence` sends a CSP that allows
-  scripts and frames from Google sign-in only and adds `MESSAGE_API_BASE_URL` to
-  `connect-src`. It must stay in sync with `frontend/build-tools/csp.ts`. See
-  [frontend](#frontend-live-chat-and-google-sign-in).
+- **Content Security Policy.** Built at runtime by `message-persistence`; see
+  [Theme and Content-Security-Policy](#theme-and-content-security-policy).
 - **Secrets.** `TYPESAFE_API_KEY` comes from `.env` locally (never committed)
   and from the platform secret manager (`message-poc-secrets`) in Kubernetes.
   The Google client ID is public. The local database credentials in
@@ -1654,10 +1640,8 @@ lookups.
   sent to the TypeSafe API for scoring. Message text is also logged by
   `message-persistence` and `message-audit`, so Loki holds message text for 7
   days.
-- **PoC shortcut.** `message-api` reads `app_user`, `user_ban` and `admin_user`
-  directly from the database owned by `message-persistence` (read-only use,
-  schema from `message-persistence` migrations) instead of calling it. This is a
-  deliberate shortcut.
+- **PoC shortcut.** `message-api` reads the shared database directly; see
+  [message-api](#message-api).
 
 ## Local environment
 
@@ -1710,8 +1694,8 @@ volumes: `kafka-1-data`, `kafka-2-data`, `kafka-3-data`, `postgres-data`,
   cache, the build cache and parallel execution.
 - **`./gradlew build`** compiles, runs the unit tests, the Testcontainers
   integration tests and the frontend `check` tasks. Run it with a Java 25 JDK.
-  `message-persistence` packages the built frontend (`viteBuild` output) into its
-  jar under `static/`.
+  `message-persistence` packages the built frontend, see
+  [Serving the frontend](#serving-the-frontend).
 - **Integration tests** (`*IT` classes in `message-persistence` and
   `message-api`) start a PostgreSQL 17 container with Testcontainers.
   They are annotated `@Testcontainers(disabledWithoutDocker = true)`, so without

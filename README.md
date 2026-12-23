@@ -1,10 +1,10 @@
 # Message PoC
 
 Kotlin/Spring Boot PoC for Kafka application development. The project contains
-four services, shared event contracts, Kafka, PostgreSQL-backed message
-results, a Google sign-in live chat with moderation, Kafbat UI, and centralized
-local logging with Grafana Alloy, Loki, and Grafana. See the [technical specification](Tech_Spec.md) for how it
-works.
+four services, shared event contracts, Kafka, PostgreSQL-backed message results,
+a Google sign-in live chat with moderation, Kafbat UI, and centralized local
+logging with Grafana Alloy, Loki, and Grafana. See the [technical
+specification](Tech_Spec.md) for how it works.
 
 ## Prerequisites
 
@@ -131,9 +131,12 @@ score, strike state, and the current ban state. The log is also streamed live.
 The client ID is public, so it is safe to commit in deployment config. Only the
 Compose `.env` file is local.
 
-Settings go in `.env` (Compose) or `deploy/kubernetes/configmap.yaml` (Kubernetes). See
-[Configuration](Tech_Spec.md#configuration) for every variable and its default, and the
-[endpoint summary](Tech_Spec.md#endpoints-summary) for the HTTP API.
+### Configuration and endpoints
+
+Settings go in `.env` (Compose) or `deploy/kubernetes/configmap.yaml`
+(Kubernetes). See [Configuration](Tech_Spec.md#configuration) for every variable
+and its default, and the [endpoint summary](Tech_Spec.md#endpoints-summary) for
+the HTTP API.
 
 ## Send messages from the command line
 
@@ -165,10 +168,12 @@ The database-backed history is available at
 The adjacent audit panel reads the 50 newest result entries from `message-audit`
 through Loki at `http://localhost:8083/api/audit-logs`.
 
-The validation service scores each message with Jev through the TypeSafe API. Offensive messages are
-rejected or sent to the dead-letter topic, and the thresholds are configurable. Submitted text is sent to the
-TypeSafe API for scoring; avoid sending sensitive content unless that processing is appropriate for your data.
-See [validation-service](Tech_Spec.md#validation-service) for the scoring rules.
+The validation service scores each message with Jev through the TypeSafe API.
+Offensive messages are rejected or sent to the dead-letter topic, and the
+thresholds are configurable. Submitted text is sent to the TypeSafe API for
+scoring; avoid sending sensitive content unless that processing is appropriate
+for your data. See [validation-service](Tech_Spec.md#validation-service) for the
+scoring rules.
 
 Accepted example:
 
@@ -193,9 +198,12 @@ shown in the chat and is visible in the application logs in Grafana and as an ev
 validation service needs `TYPESAFE_API_KEY`; if Jev is unavailable, Kafka's
 listener retry handler sends the failed record to the DLT after its retries.
 
-The API may answer `503` with `"status":"UNCONFIRMED"` when Kafka does not confirm the send in time. The message
-may still be delivered, so the browser resends it with the same `messageId`. `sendmessage.sh` does not send a
-`messageId`, so a retry from the script creates a new message. See [message-api](Tech_Spec.md#message-api).
+The API may answer `503` with `"status":"UNCONFIRMED"` when Kafka does not
+confirm the send in time. The message may still be delivered, so the browser
+resends it with the same `messageId`; after a longer outage the message may be
+lost and must be sent again. `sendmessage.sh` does not send a `messageId`, so a
+retry from the script creates a new message. See
+[message-api](Tech_Spec.md#message-api).
 
 ## Force a dead-letter event
 
