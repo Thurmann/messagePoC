@@ -429,7 +429,8 @@ Jev call (`JevProfanityScorer`):
   a finite number in 0..1.
 - Timeouts: 5 s connect, 10 s per request. A blank `TYPESAFE_API_KEY`, I/O error, interruption,
   non-2xx status, or a missing/non-numeric/out-of-range probability throws (for example
-  `IllegalStateException`; a non-JSON body throws Jackson's exception from `readTree`). These are technical failures: the record is retried and then
+  `IllegalStateException`; a non-JSON body throws Jackson's exception from `readTree`). These are
+  technical failures: the record is retried and then
   dead-lettered without a score.
 - Privacy: the full message text (not the author or email) is sent to the external TypeSafe API.
   Avoid sensitive content unless that processing is acceptable for your data.
@@ -554,7 +555,7 @@ A ban therefore resets the counter when it ends.
 
 **Admins** (a user whose stored `app_user.email` matches `admin_user`, case-insensitive;
 there is no `email_verified` check here, and `app_user.email` is upserted from the token's
-`email` claim regardless of verification: `auth/MeController.kt`) are never banned,
+`email` claim regardless of verification: `services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/auth/MeController.kt`) are never banned,
 but strikes are still logged on their rows and they still get warnings
 (`strikes >= warning threshold`, with no upper limit).
 
@@ -634,7 +635,8 @@ variable does not revoke admin rights. The default value is in `application.yml`
 | Everything else | denied |
 
 **Content-Security-Policy.** The header is built at runtime by
-`contentSecurityPolicy(messageApiBaseUrl)` in `auth/SecurityConfig.kt` and added to every
+`contentSecurityPolicy(messageApiBaseUrl)` in
+`services/message-persistence/src/main/kotlin/no/thurmann/messagepoc/auth/SecurityConfig.kt` and added to every
 response; the directives are listed in
 [Theme and Content-Security-Policy](#theme-and-content-security-policy).
 
@@ -1141,7 +1143,8 @@ The handle cannot be changed later.
 
 #### Sending messages
 
-`frontend/src/features/sender.ts` (with `frontend/src/lib/uuid.ts`, `frontend/src/lib/retry.ts`, `frontend/src/api/client.ts`).
+`frontend/src/features/sender.ts` (with `frontend/src/lib/uuid.ts`, `frontend/src/lib/retry.ts`,
+`frontend/src/api/client.ts`).
 
 - The composer is enabled only with a token, a profile, a handle and no active ban. It
   is not disabled while Kafka is `DOWN`; only the placeholder changes. Input is limited
@@ -1242,7 +1245,7 @@ The handle cannot be changed later.
   which also adds the configured `messageApiBaseUrl` to `connect-src`. The two are
   "kept in sync" by comment only. The policy uses no hashes and no nonces: scripts are
   `'self'` plus `https://accounts.google.com/gsi/client`, which is why `theme.js` is an
-  external file and not an inline script. Other directives: `frame-src` and `connect-src`
+  external file and not an inline script. Other directives: `default-src 'self'`, `frame-src` and `connect-src`
   allow `https://accounts.google.com/gsi/`, `style-src` allows `'unsafe-inline'` and
   Google's style URL, `img-src 'self' data: https:`, `object-src 'none'`,
   `base-uri 'self'`.
@@ -1317,7 +1320,8 @@ NPM scripts (`frontend/package.json`, Node 24 or newer): `dev`, `build`, `previe
   backend is mocked: `frontend/e2e/support/mockApi.ts` answers every `/api/**` request through
   `page.route` and fails the test on unhandled requests; `frontend/e2e/support/fakeStreams.ts` replaces
   `fetch` for the two SSE endpoints with controllable streams; `frontend/e2e/support/fakeGoogle.ts` serves a
-  fake GIS script; `frontend/e2e/support/fixtures.ts` and `frontend/e2e/support/token.ts` wire them together. Specs cover
+  fake GIS script; `frontend/e2e/support/fixtures.ts` and `frontend/e2e/support/token.ts` wire
+  them together. Specs cover
   sign-in and handle, sending and retry, rejection, ban, admin, connection states,
   anonymous view, SSE network behaviour and theme. Chromium is installed by the Gradle
   task `installPlaywrightBrowsers`. The e2e task is not part of `./gradlew build`; CI
