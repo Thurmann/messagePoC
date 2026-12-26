@@ -194,6 +194,13 @@ jobs:
             echo "::notice::$(git rev-parse --short HEAD) already has a release tag; not tagging it again"
             exit 0
           fi
+          # When main has moved on, the newer push's run tags and releases this commit
+          # with the rest, so pull requests merged back to back get one release.
+          git fetch --no-tags origin main
+          if [[ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]]; then
+            echo "::notice::main has moved past $(git rev-parse --short HEAD); the newer push's run releases it"
+            exit 0
+          fi
           latest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n1)
           IFS=. read -r major minor patch <<< "${latest:-0.0.0}"
           case "$BUMP" in
