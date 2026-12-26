@@ -26,7 +26,12 @@ tag, and calls the release workflow. For a minor or major release, run **CI** fr
 the Actions tab on `main` and choose `minor` or `major`.
 
 The tag job waits for the build, image, browser test, manifest and script jobs, so a
-failing browser test blocks the release.
+failing browser test blocks the release. When `main` has moved on by the time those
+jobs finish (another pull request was merged meanwhile), the tag job tags nothing:
+the newer push's run releases both. So pull requests merged while CI is still
+running get one release without any marker. A run whose newer push skips the build
+with `[skip bygg]` (below) is not tagged either; the next push without the marker
+releases them all.
 
 The tag is pushed with `GITHUB_TOKEN`, so no personal access token is needed.
 Tags pushed with that token do not start other workflows, which is why CI calls
